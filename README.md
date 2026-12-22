@@ -4,7 +4,7 @@
 
 浏览器端零依赖、零外部请求、零构建。克隆仓库后用浏览器打开 `site/index.html` 即可运行，仿真全部在本地完成（运行测试需要 Node.js）。
 
-![主界面：均衡预设，超调 8.19%，调节时间 1.79 s](screenshots/desktop-balanced.png)
+![主界面：均衡预设，超调 8.19%，调节时间 1.79 s](https://developer.qcloudimg.com/http-save/yehe-12981083/b7f7a791666ffc9b00caf78d1b7808b8.jpg)
 
 ## 功能
 
@@ -79,7 +79,6 @@ pid-tuning-lab/
 │   └── pid-core.js     # 仿真核心（与界面解耦，可独立测试）
 ├── tests/
 │   └── test_pid_core.js
-├── screenshots/        # 界面截图
 ├── LICENSE
 └── README.md
 ```

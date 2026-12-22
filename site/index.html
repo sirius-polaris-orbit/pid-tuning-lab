@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>调参不靠猜 · PID 调参模拟器</title>
+<meta name="description" content="拖动 Kp / Ki / Kd，看响应曲线、超调量、调节时间和稳态误差实时联动；还有公式整定对照、测量噪声与微分滤波、斜坡/正弦跟踪和稳定域图。把调参从玄学变成看得见的因果。">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div>
+      <h1>调参不靠猜</h1>
+      <p>PID 调参模拟器 · 看每一次改动留下了什么</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <button id="btn-replay" type="button">▶ 重播曲线</button>
+    <button id="btn-copy-link" type="button">复制参数链接</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="stage" aria-label="响应曲线">
+    <div class="signal-row">
+      <span class="signal-label">参考信号</span>
+      <div class="segmented" role="group" aria-label="参考信号类型">
+        <button type="button" data-signal="step" class="is-active" aria-pressed="true">阶跃</button>
+        <button type="button" data-signal="ramp" aria-pressed="false">斜坡 0.2/s</button>
+        <button type="button" data-signal="sine" aria-pressed="false">正弦 ω=1</button>
+      </div>
+      <span class="signal-note" id="signal-note">阶跃：看超调与调节时间</span>
+      <div class="segmented view-switch" role="group" aria-label="横轴视窗">
+        <button type="button" data-view="full" class="is-active" aria-pressed="true">全程 10s</button>
+        <button type="button" data-view="focus" aria-pressed="false">聚焦 0–4s</button>
+      </div>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="chart" tabindex="0" aria-label="响应曲线图。拖动或用左右方向键移动时间游标，Shift 加速，Home 与 End 跳到首尾" role="img"></canvas>
+      <div class="cursor-bar">
+        <div class="chart-readout" id="readout" aria-live="off">拖动曲线或按 ←/→ 移动时间游标，读数与 CSV 同源</div>
+        <div class="cursor-snaps" role="group" aria-label="游标吸附">
+          <button type="button" data-snap="peak">峰值</button>
+          <button type="button" data-snap="ts">ts</button>
+          <button type="button" data-snap="disturbance">6.5s 扰动</button>
+        </div>
+      </div>
+      <div class="legend" aria-label="图例">
+        <span><i class="sw curve"></i>输出 y</span>
+        <span><i class="sw target"></i><span id="legend-target">目标 r</span></span>
+        <span><i class="sw band"></i>±2% 带</span>
+        <span><i class="sw pinned"></i>钉住曲线（蓝灰虚线）</span>
+        <span><i class="sw disturb"></i>6.5s 扰动</span>
+        <label class="u-toggle"><input type="checkbox" id="chk-u"> 显示控制量 u(t)</label>
+      </div>
+    </div>
+
+    <div class="verdict" id="verdict"></div>
+
+    <div class="metrics" aria-label="响应指标">
+      <div class="metric"><span class="metric-label" id="m1-label">超调量</span><span class="metric-value" id="m1-value">—</span><span class="metric-note" id="m1-note">冲过目标多少</span></div>
+      <div class="metric"><span class="metric-label" id="m2-label">调节时间</span><span class="metric-value" id="m2-value">—</span><span class="metric-note" id="m2-note">最后离开 ±2% 带</span></div>
+      <div class="metric"><span class="metric-label" id="m3-label">稳态误差</span><span class="metric-value" id="m3-value">—</span><span class="metric-note" id="m3-note">窗口末 0.5s 均值差</span></div>
+      <div class="metric"><span class="metric-label" id="m4-label">峰值时间</span><span class="metric-value" id="m4-value">—</span><span class="metric-note" id="m4-note">冲到最高点</span></div>
+      <div class="metric"><span class="metric-label" id="m5-label">上升时间</span><span class="metric-value" id="m5-value">—</span><span class="metric-note" id="m5-note">10% → 90%</span></div>
+    </div>
+    <p class="metrics-scope" id="metrics-scope"></p>
+  </section>
+
+  <aside class="panel" aria-label="调参面板">
+    <div class="presets" role="group" aria-label="预设参数">
+      <button type="button" data-preset="sluggish" aria-pressed="false">迟钝<small>Kp1.2 Ki0.4 Kd0.10</small></button>
+      <button type="button" data-preset="balanced" class="is-active" aria-pressed="true">均衡<small>Kp3.0 Ki3.0 Kd0.80</small></button>
+      <button type="button" data-preset="oscillatory" aria-pressed="false">震荡<small>Kp6.0 Ki3.0 Kd0.02</small></button>
+    </div>
+
+    <div class="controls" id="controls"><!-- 滑杆由 app.js 生成 --></div>
+
+    <div class="snapshot-box" aria-label="参数快照历史">
+      <div class="snapshot-head">
+        <h2>参数快照</h2>
+        <button id="btn-undo" type="button" disabled>↩ 撤销上一步</button>
+      </div>
+      <p class="snapshot-note">拖动结束、应用预设/公式时自动记录。点任意一条恢复那组参数，
+      按当时参数重新仿真——调参试错不用怕丢。</p>
+      <ol class="snapshot-list" id="snapshot-list"></ol>
+    </div>
+
+    <details class="explain formula-box" id="formula-box">
+      <summary>公式起点参考（需手调优化）</summary>
+      <div class="tune-row">
+        <label for="range-lambda">IMC λ <span class="hint">越小越激进</span></label>
+        <input id="range-lambda" type="range" min="0.3" max="1.5" step="0.05" value="0.8">
+        <span class="tune-val" id="lambda-val">0.80</span>
+      </div>
+      <p class="lab-preview" id="imc-preview"></p>
+      <div class="tune-row">
+        <label for="range-omega">极点配置 ωd <span class="hint">期望速度</span></label>
+        <input id="range-omega" type="range" min="1.6" max="3.2" step="0.1" value="2.5">
+        <span class="tune-val" id="omega-val">2.5</span>
+      </div>
+      <p class="lab-preview" id="pp-preview"></p>
+      <div class="lab-btns">
+        <button id="btn-imc" type="button">应用 IMC 建议</button>
+        <button id="btn-pp" type="button">应用极点配置</button>
+      </div>
+      <p class="lab-note">应用前会自动钉住当前曲线，方便和手调对比。公式基于已知模型：
+      IMC 理想式假设微分作用于误差、无滤波无限幅，本页结构不同，实际响应会偏离——
+      公式给起点，不保证终点。Z-N 临界法对本对象不适用（纯 P 闭环恒稳定、无临界增益），故不提供。</p>
+    </details>
+
+    <div class="lab-box" aria-label="真实世界实验">
+      <h2>真实世界实验</h2>
+      <div class="tune-row">
+        <label for="range-noise">测量噪声 σ</label>
+        <input id="range-noise" type="range" min="0" max="0.05" step="0.005" value="0">
+        <span class="tune-val" id="noise-val">0</span>
+      </div>
+      <div class="tune-row">
+        <label for="range-tf">微分滤波 Tf</label>
+        <input id="range-tf" type="range" min="0.01" max="0.3" step="0.01" value="0.08">
+        <span class="tune-val" id="tf-val">0.08s</span>
+      </div>
+      <p class="lab-preview" id="noise-preview">噪声关。打开噪声、把 Tf 拉小，看控制量 u(t) 怎么抖（建议同时勾选显示 u(t)）。</p>
+      <div class="lab-checks">
+        <label><input type="checkbox" id="chk-aw" checked> 抗积分饱和（条件积分）</label>
+        <span class="seed-note">噪声种子 <b id="seed-val">42</b>（固定，可复现）
+          <button id="btn-seed" type="button">换种子</button></span>
+      </div>
+    </div>
+
+    <details class="explain" id="stability-box">
+      <summary>Kp–Ki 稳定域图（Routh 判据）</summary>
+      <p>固定当前 Kd 与 Tf，绿色区域是线性闭环稳定的 (Kp, Ki) 组合
+      （四阶特征多项式 Routh 判据，含微分滤波；不含输出限幅与抗饱和的非线性）。
+      点图上任意位置可直接把 Kp/Ki 设到那里（键盘聚焦后方向键也可调）。试试把 Kd 拉到 0.02，
+      看稳定区怎么缩水——这就是微分“刹车”买到的稳定裕度。</p>
+      <canvas id="stab-chart" tabindex="0" aria-label="Kp Ki 稳定域图。点击设参，或聚焦后用方向键调整 Kp 与 Ki，Shift 加速" role="img"></canvas>
+      <p class="lab-preview" id="stab-info"></p>
+    </details>
+
+    <div class="compare-box">
+      <button id="btn-pin" type="button" aria-pressed="false">📌 钉住当前曲线对比</button>
+      <button id="btn-unpin" type="button" hidden>清除对比</button>
+      <p id="compare-info">钉住后继续拖参数，蓝灰虚线是钉住的那条，指标差值会显示在下方。</p>
+      <p id="compare-delta" class="compare-delta"></p>
+    </div>
+
+    <div class="export-box">
+      <button id="btn-png" type="button">下载曲线图 PNG</button>
+      <button id="btn-csv" type="button">下载数据 CSV</button>
+    </div>
+
+    <details class="explain" id="selfcheck">
+      <summary>求解器自检（解析解对照）</summary>
+      <p>下表是页面加载时现场用同一 RK4 求解器跑<strong>标准二阶基准回路</strong>（无 PID、无限幅）
+      与解析公式的对照，证明积分器本身算得准；PID 闭环另有稳态理论与步长收敛测试（见项目说明）。</p>
+      <table class="selfcheck-table">
+        <thead><tr><th>ζ</th><th>解析超调</th><th>数值超调</th><th>峰值时间</th></tr></thead>
+        <tbody id="selfcheck-body"></tbody>
+      </table>
+    </details>
+
+    <details class="explain">
+      <summary>三个旋钮各管什么？</summary>
+      <ul>
+        <li><b>Kp 比例</b>：误差越大、推得越狠。太小到不了位，太大冲过头来回晃。</li>
+        <li><b>Ki 积分</b>：把“一直差一点”累积起来补掉，专门消灭稳态误差；太猛会攒过头造成大超调（积分饱和）。</li>
+        <li><b>Kd 微分</b>：看变化趋势提前刹车，抑制超调；对噪声敏感，所以这里带了低通滤波。</li>
+      </ul>
+      <p>被控对象是一个二阶系统 G(s)=4/(s²+1.2s+4)（自然频率 2 rad/s、阻尼比 0.3），
+      可以想象成一台带弹性的小车。控制器输出限幅 ±4，带条件积分抗饱和；
+      数值积分用 RK4、步长 0.002s，并已用解析解验算（见项目说明）。</p>
+      <p>试一试：把 Ki 拉到 0，只剩 Kp 时曲线永远差一截；再慢慢加 Ki，看它怎么把误差磨掉。</p>
+      <p>进阶试一试：切到斜坡信号，Ki>0 时稳态跟踪误差约等于 0.2/Ki——Ki 越大跟得越紧；
+      切到正弦，看幅值比与相位滞后和解析值对不对得上。打开测量噪声再把 Tf 拉到最小，
+      控制量会抖得像筛糠，这就是微分项必须带滤波的原因。</p>
+    </details>
+  </aside>
+</main>
+
+<footer class="foot">
+  <span>纯前端仿真 · 数据不出浏览器 · 游标 ←/→ 步进 · Ctrl/⌘+Z 撤销（输入框外）</span>
+  <span>指标口径：阶跃看超调/调节时间；斜坡/正弦看跟踪误差与解析对照，阶跃指标不适用</span>
+</footer>
+
+<script src="pid-core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
